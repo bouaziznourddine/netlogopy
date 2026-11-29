@@ -62,7 +62,7 @@ with NetLogo("Wolf Sheep Predation.nlogo") as nl:    # headless by default
   NetLogo code that failed.
 - **NetLogo 6 and 7**, any model, MIT license.
 
-How it compares with pynetlogo: [Why netlogopy](https://bouaziznourddine.github.io/netlogopy/why/).
+How it compares with pynetlogo: [Why netlogopy](https://bouaziznourddine.github.io/netlogopy/why/). With NL4Py, nlrx, Mesa and the others: [Comparison with other libraries](https://bouaziznourddine.github.io/netlogopy/comparison/).
 
 ## Installation
 

@@ -48,6 +48,7 @@ nav:
       - Quick start: quickstart.md
       - Your first simulation: tutorial.md
       - Why netlogopy: why.md
+      - Comparison with other libraries: comparison.md
   - Guide:
       - Sessions and NetLogo code: guide/sessions.md
       - Agents: guide/agents.md

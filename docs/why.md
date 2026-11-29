@@ -4,7 +4,9 @@ netlogopy runs NetLogo inside Python, headless or in the NetLogo window, with
 agents as Python objects. This page shows what that gives, how fast a call
 is, and how it compares with [pynetlogo](https://github.com/quaquel/pyNetLogo)
 (formerly pyNetLogo), the other maintained library, as its own documentation
-describes it (checked in November 2026).
+describes it (checked in November 2026). For the other libraries (NL4Py,
+nlrx, Mesa, AgentPy, SimPy, Agents.jl...), see
+[Comparison with other libraries](comparison.md).
 
 ## At a glance
 
