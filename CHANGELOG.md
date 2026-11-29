@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Example 44 (inequality and a wealth tax): the tax of the model lost the
+  coins left over by its rounding, so the economy shrank and the regulator ran
+  away. The coins left over are now given back; the regulated economy keeps a
+  Gini coefficient of 0.23 against 0.43 without tax.
+- The figures quoted for the examples in the README and in the documentation
+  are those the scripts print now with NetLogo 7.0.0 (the corrections of 1.0.1
+  changed the random draws of three of them).
+
 ## 1.1.0
 
 New functions for data, experiments and learning, and faster calls. Nothing

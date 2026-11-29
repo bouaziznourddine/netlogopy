@@ -49,6 +49,7 @@ to tax [ rate ]     ; take rate * wealth from everybody, share it equally
   ask turtles [ let t floor (rate * wealth)  set wealth wealth - t  set collected collected + t ]
   let share floor (collected / count turtles)
   ask turtles [ set wealth wealth + share ]
+  ask n-of (collected - share * count turtles) turtles [ set wealth wealth + 1 ]   ; the coins left over
 end
 
 to recolor

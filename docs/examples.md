@@ -10,7 +10,9 @@ python Examples/advanced/28-quickstart.py
 ```
 
 The animations below are recorded from the scripts themselves by
-`tools/record_gifs.py`.
+`tools/record_gifs.py`. The figures quoted are what the scripts print with
+NetLogo 7.0.0; with another NetLogo version some of them differ, and the
+conclusions stay the same.
 
 ## Applications
 
@@ -30,9 +32,9 @@ NetLogo model itself is written by the Python script.
 
 | Policy | Peak of sick people | People who fell ill |
 |---|---|---|
-| no vaccination | 77 | 153 |
-| random doses | 67 | 112 |
-| doses to the most exposed | 30 | 50 |
+| no vaccination | 81 | 198 |
+| random doses | 88 | 155 |
+| doses to the most exposed | 22 | 50 |
 
 ??? example "Code"
 
@@ -69,7 +71,7 @@ out soonest given the queue (blue).
 
 | Policy | Evacuation time |
 |---|---|
-| nearest exit | 92 ticks |
+| nearest exit | 94 ticks |
 | exits balanced by Python | 77 ticks |
 
 ??? example "Code"
@@ -111,10 +113,10 @@ Nobody is favoured, yet wealth becomes unequal (bigger and brighter: richer).
 Python computes the Gini coefficient every 10 ticks and sets a wealth tax with
 a proportional controller to keep it near 0.25.
 
-| Policy | Gini | Richest 10 % own | Tax rate |
-|---|---|---|---|
-| no tax | 0.42 | 26 % | 0 % |
-| regulated by Python | 0.28 | 20 % | 13.1 % |
+| Policy | Gini | Richest 10 % own | People under 5 coins | Tax rate |
+|---|---|---|---|---|
+| no tax | 0.43 | 27 % | 78 | 0 % |
+| regulated by Python | 0.23 | 18 % | 14 | 4.2 % |
 
 ??? example "Code"
 
