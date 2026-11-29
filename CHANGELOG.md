@@ -2,15 +2,16 @@
 
 ## 1.1.0
 
-New functions for data, experiments and learning. Nothing is removed; two
-behaviours change, both listed first.
+New functions for data, experiments and learning, and faster calls. Nothing
+is removed; three behaviours change, listed first.
 
 ### Changed
 
-- **Recording no longer changes a run.** `collect()`, `run_until()`,
+- **Recording no longer changes a run.** `collect()`,
   `schedule_reporters()` and `run_experiment()` evaluate their reporters and
   their `until` condition with NetLogo's auxiliary random generator, as the
-  monitors of the interface do. Before, recording a reporter such as
+  monitors of the interface do; `run_until()` checks its condition inside
+  NetLogo's `with-local-randomness`. Before, recording a reporter such as
   `[energy] of sheep` drew from the generator of the model and changed the
   rest of the run. For a given seed, a run that records such a reporter
   therefore gives other numbers than with 1.0: the numbers of the run that
@@ -20,8 +21,41 @@ behaviours change, both listed first.
   until `steps` or `until`; the `step` recorded for such a run is now the
   step where the model stopped.
 
+- **A run ends when the model stops itself, in the NetLogo window too.**
+  `run_until()` now ends when the code of the model calls `stop`, and
+  `start()`, `run_until()` and `NetLogoEnv` see that `stop` with `gui=True`
+  as they did headless. Before, a background run in the window went on
+  calling `go` on a model that had finished.
+
+### Faster
+
+A new value written in a command made NetLogo compile a new command (3 to
+15 ms). Numbers, strings, booleans and lists of them now travel beside the
+code, which is compiled once. Measured on NetLogo 7.0.0, headless, before
+and after:
+
+| Call | 1.0 | 1.1 |
+|---|---|---|
+| `turtle.setxy(x, y)` with new values | 6.6 ms | 0.37 ms |
+| `turtle.forward(1)` in a loop over 3 000 turtles, per turtle | 3.2 ms | 0.07 ms |
+| `nl.output_print(value)`, `nl.file_write(value)` | 8 to 10 ms | 1 ms |
+| `nl.globals[name] = value` | 2.8 ms | 0.16 ms |
+| `set_patch_color()` of the first version | 5.0 ms | 0.24 ms |
+| `nl.patch_grid()` of 61 x 61 patches | 14 ms | 2 ms |
+| `nl.set_patch_grid()` of 61 x 61 patches | 127 ms | 98 ms |
+| a reported list of 100 000 numbers | 269 ms | 33 ms |
+
+`run_until()` makes one call to NetLogo per step instead of two, and a
+headless `observe()` or `collect()` reads its values in the calling thread, as
+NetLogo evaluates the pens of its plots: recording two numbers at each of 200
+steps of Wolf Sheep Predation took about three times less.
+
 ### Added
 
+- `netlogopy.run_with_window(main)`: on macOS, runs a script so that the
+  NetLogo window can open (it needs PyObjC). Written from the documented
+  method of JPype and **not tested**: we have no Mac. On Windows and Linux it
+  only calls `main`.
 - `nl.observe(reporter)` and `nl.report(reporter, observe=True)`: read a
   value without changing what the model does next.
 - `nl.agent_table(agents, variables)`: several variables of many agents in

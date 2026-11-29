@@ -65,7 +65,30 @@ once.
 |---|---|---|
 | Windows | yes (tested) | yes (tested) |
 | Linux | yes | yes, with a display |
-| macOS | yes | no: AWT must own the main thread |
+| macOS | yes | with `run_with_window` (not tested, see below) |
 
 `NETLOGOPY_HEADLESS=1` turns every window off, to run window scripts in tests,
 in CI or on a server.
+
+### The window on macOS
+
+On macOS the windows of Java need the main thread of Python. Put the script
+in a function and give it to `run_with_window`, which keeps the main thread
+for the window (it needs `pip install pyobjc-framework-Cocoa`):
+
+```python
+import netlogopy
+from netlogopy import NetLogo
+
+def main():
+    with NetLogo(gui=True) as nl:
+        nl.setup()
+        nl.go(100)
+
+netlogopy.run_with_window(main)      # on Windows and Linux: the same as main()
+```
+
+This follows the method JPype documents for macOS. We have no Mac: it is
+**not tested**. Tell us in an
+[issue](https://github.com/bouaziznourddine/netlogopy/issues) whether it works
+for you.

@@ -15,7 +15,7 @@ import sys
 import textwrap
 
 import pytest
-from conftest import ROOT
+from conftest import FIRE_MODEL, ROOT
 
 pytestmark = [pytest.mark.netlogo,
               pytest.mark.skipif(os.environ.get("NETLOGOPY_GUI_TESTS") != "1",
@@ -183,3 +183,47 @@ def test_a_killed_session_leaves_no_autosave_and_the_model_is_never_written(mode
     finally:
         if folder:
             shutil.rmtree(os.path.dirname(folder), ignore_errors=True)
+
+
+STEPS = """
+    nl.random_seed(3)
+    nl.setup()
+    steps = nl.run_until("false")                  # Fire stops by itself when the fire is out
+    print("STEPS", steps, int(nl.ticks), nl.report("any? turtles"), flush=True)
+    nl.setup()
+    print("COUNTED", nl.run_until("ticks >= 4"), int(nl.ticks), flush=True)
+    nl.setup()
+    nl.start()
+    print("ENDED", nl.wait(120), nl.running, nl.steps_run == int(nl.ticks), flush=True)
+    for code in ("show 1 / (count turtles - count turtles)", 'error "boom"'):
+        try:
+            nl._step(code)
+            print("ERROR none", flush=True)
+        except NetLogoError as error:
+            print("ERROR", error.message, flush=True)
+    try:
+        nl.command("ask turtle 987654 [ fd 1 ]")
+        print("ERROR none", flush=True)
+    except NetLogoError as error:
+        print("ERROR", error.message[:30], flush=True)
+    print("LABEL", repr(nl.patch(nl.min_pxcor, nl.min_pycor).plabel), flush=True)
+    turtles = nl.create_turtles(30, heading=90, xcor=0, ycor=0)
+    for index, turtle in enumerate(turtles):
+        turtle.forward(index / 10)
+    print("MOVED", turtles[20].xcor, len(nl._cache) < 40, flush=True)
+    nl.close()
+"""
+
+
+def test_a_run_in_the_window_ends_when_the_model_stops():
+    result, lines = run_child(STEPS, FIRE_MODEL)
+    steps, ticks, burning = lines.get("STEPS", ["0 0 True"])[0].split()
+    assert int(steps) > 0 and steps == ticks and burning == "False", result.stdout + result.stderr
+    assert lines["COUNTED"] == ["4 4"]
+    assert lines["ENDED"] == ["True False True"]                   # the background run ended by itself
+    assert lines["ERROR"][:2] == ["Division by zero.", "boom"]
+    assert lines["ERROR"][2].startswith("ASK expected input to be")
+    assert lines["LABEL"] == ["''"]                                # the corner patch got its label back
+    assert lines["MOVED"] == ["2.0 True"]
+    assert not [title for title in lines.get("DIALOG", []) if "Error" in title]    # no error dialog of NetLogo
+    assert result.returncode == 0, result.stderr[-2000:]

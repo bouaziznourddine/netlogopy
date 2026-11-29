@@ -12,7 +12,7 @@ available from ``netlogopy`` and ``netlogopy.netlogopy``.
 """
 
 from . import colors
-from ._java import find_netlogo_home, jvm_info, netlogo_version
+from ._java import find_netlogo_home, jvm_info, netlogo_version, run_with_window
 from .agents import Agent, Link, Patch, Turtle
 from .behaviorspace import behaviorspace_experiments, run_behaviorspace
 from .convert import Code, to_netlogo
@@ -105,7 +105,7 @@ __all__ = [
     "behaviorspace_experiments", "run_behaviorspace",
     "latin_hypercube", "random_sample", "sensitivity", "calibrate",
     "NetLogoError", "NetLogoNotFoundError", "NetLogoCompileError", "NetLogoRuntimeError",
-    "find_netlogo_home", "netlogo_version", "jvm_info",
+    "find_netlogo_home", "netlogo_version", "jvm_info", "run_with_window",
     "BUNDLED_MODEL", "BUNDLED_MODEL_NLOGOX", "bundled_model",
     # netlogopy 0.x API
     "run_netlogo", "run_netlogo_base", "run_netlogo_model", "reset_base_file", "create_ntlg_file",

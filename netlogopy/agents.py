@@ -61,8 +61,9 @@ def _variable(name: str, doc: str, readonly: bool = False) -> property:
     return property(getter, None if readonly else setter, doc=doc)
 
 
-def _num(value: Any) -> str:
-    return to_netlogo(value)
+def _braces(code: str) -> str:
+    """NetLogo code as a part of a template of ``NetLogo._call``."""
+    return code.replace("{", "{{").replace("}", "}}")
 
 
 class Agent:
@@ -109,11 +110,11 @@ class Agent:
         ``breed`` gives the name of the breed, in plural form.
         """
         if variable == "breed" and self.kind != "patch":
-            return self.of("(word breed)")
+            return self._of("(word breed)")
         value = self.nl._fast_get(self, variable)
         if value is not self.nl._NO_VALUE:
             return value
-        return self.nl.report(f"[{self.nl._variable_name(variable)}] of {self.to_netlogo()}")
+        return self._of(self.nl._variable_name(variable))
 
     def set(self, variable: Any = _MISSING, value: Any = _MISSING, /, **variables: Any) -> "Agent":
         """Set variables: ``agent.set("energy", 5)`` or ``agent.set(color=15, size=2)``.
@@ -134,9 +135,10 @@ class Agent:
         breed = values.get("breed")
         if isinstance(breed, str) and not isinstance(breed, Code) and self.kind == "turtle":
             del values["breed"]
-            self.nl.command(f"ask {self.to_netlogo()} [ set breed {breed} ]")
+            self._do(_braces(f"set breed {breed}"))
         if values and not self.nl._fast_set(self, values):
-            self.nl.command(f"ask {self.to_netlogo()} [ {assignments(values, self.nl._variable_name)} ]")
+            names = [_braces(self.nl._variable_name(name)) for name in values]
+            self._do(" ".join(f"set {name} {{{index}}}" for index, name in enumerate(names)), *values.values())
         return self
 
     def __getitem__(self, variable: str) -> Any:
@@ -148,28 +150,51 @@ class Agent:
     def get_many(self, variables: Sequence[str]) -> Dict[str, Any]:
         """Several variables at once, in one NetLogo call."""
         names = [variables] if isinstance(variables, str) else list(variables)
-        values = self.nl.report(
-            f"[(list {' '.join(self.nl._variable_name(v) for v in names)})] of {self.to_netlogo()}")
+        values = self._of(_braces(f"(list {' '.join(self.nl._variable_name(v) for v in names)})"))
         return dict(zip(names, values))
 
     # -- code in the agent's context -----------------------------------------------
     def ask(self, *commands: str) -> "Agent":
         """Run NetLogo commands as this agent (``ask agent [ ... ]``)."""
-        self.nl.command(f"ask {self.to_netlogo()} [\n" + "\n".join(commands) + "\n]")
-        return self
+        return self._do(_braces("\n" + "\n".join(commands) + "\n"))
 
     def of(self, reporter: str) -> Any:
         """Evaluate a NetLogo reporter as this agent (``[reporter] of agent``)."""
-        return self.nl.report(f"[{_c(reporter)}] of {self.to_netlogo()}")
+        return self._of(_braces(_c(reporter)))
+
+    # The identity of the agent and the values travel beside the code (see
+    # NetLogo._call): the same command then serves every agent and every value,
+    # and NetLogo compiles it once.
+    def _slots(self, first: int) -> str:
+        """NetLogo code designating this agent, its numbers being the values from ``first`` on."""
+        raise NotImplementedError
+
+    def _numbers(self) -> tuple:
+        raise NotImplementedError
+
+    def _do(self, template: str, *values: Any) -> "Agent":
+        """``ask agent [ template ]``; ``{0}``, ``{1}``... stand for ``values``."""
+        self.nl._call(f"ask {self._slots(len(values))} [ {template} ]", *values, *self._numbers())
+        return self
+
+    def _of(self, template: str, *values: Any) -> Any:
+        """``[template] of agent``; ``{0}``, ``{1}``... stand for ``values``."""
+        return self.nl._call(f"[{template}] of {self._slots(len(values))}", *values, *self._numbers(),
+                             reporter=True)
+
+    def _to(self, primitive: str, agent: "Agent") -> tuple:
+        """Template and values of a primitive that takes another agent (``face``, ``distance``...)."""
+        self.nl._ref(agent)                    # an agent of this session
+        return (f"{primitive} {agent._slots(0)}",) + agent._numbers()
 
     @property
     def alive(self) -> bool:
         """False once the agent has died (patches are always alive)."""
-        return bool(self.nl.report(f"{self.to_netlogo()} != nobody"))
+        return bool(self.nl._call(f"{self._slots(0)} != nobody", *self._numbers(), reporter=True))
 
     def watch(self) -> "Agent":
         """Highlight this agent in the view (observer ``watch``)."""
-        self.nl.command(f"watch {self.to_netlogo()}")
+        self.nl._call(f"watch {self._slots(0)}", *self._numbers())
         return self
 
 
@@ -193,6 +218,12 @@ class Turtle(Agent):
     def _key(self) -> tuple:
         return ("turtle", self.who)
 
+    def _slots(self, first: int) -> str:
+        return f"turtle {{{first}}}"
+
+    def _numbers(self) -> tuple:
+        return (self.who,)
+
     def __repr__(self) -> str:
         return f"Turtle({self.who})"
 
@@ -214,7 +245,7 @@ class Turtle(Agent):
     @property
     def breed(self) -> str:
         """Breed name in plural form (``'turtles'`` for unbreeded turtles); assign it to change the breed."""
-        return self.of("(word breed)")
+        return self._of("(word breed)")
 
     @breed.setter
     def breed(self, breed: str) -> None:
@@ -227,137 +258,137 @@ class Turtle(Agent):
     @property
     def xy(self) -> List[float]:
         """``[xcor, ycor]`` in one call."""
-        return self.of("(list xcor ycor)")
+        return self._of("(list xcor ycor)")
 
     # movement
     def forward(self, distance: float = 1) -> "Turtle":
         """Move forward (``fd``)."""
-        return self.ask(f"fd {_num(distance)}")
+        return self._do("fd {0}", distance)
 
     def back(self, distance: float = 1) -> "Turtle":
         """Move backward (``bk``)."""
-        return self.ask(f"bk {_num(distance)}")
+        return self._do("bk {0}", distance)
 
     def right(self, angle: float) -> "Turtle":
         """Turn right by ``angle`` degrees (``rt``)."""
-        return self.ask(f"rt {_num(angle)}")
+        return self._do("rt {0}", angle)
 
     def left(self, angle: float) -> "Turtle":
         """Turn left by ``angle`` degrees (``lt``)."""
-        return self.ask(f"lt {_num(angle)}")
+        return self._do("lt {0}", angle)
 
     fd, bk, rt, lt = forward, back, right, left
 
     def jump(self, distance: float) -> "Turtle":
         """Move ``distance`` in one jump (no pen trace in between)."""
-        return self.ask(f"jump {_num(distance)}")
+        return self._do("jump {0}", distance)
 
     def setxy(self, x: float, y: float) -> "Turtle":
         """Move to the point (x, y) (``setxy``)."""
-        return self.ask(f"setxy {_num(x)} {_num(y)}")
+        return self._do("setxy {0} {1}", x, y)
 
     def move_to(self, agent: Agent) -> "Turtle":
         """Move to the position of a turtle or patch (``move-to``)."""
-        return self.ask(f"move-to {self.nl._ref(agent)}")
+        return self._do(*self._to("move-to", agent))
 
     def face(self, agent: Agent) -> "Turtle":
         """Turn towards a turtle or a patch (``face``)."""
-        return self.ask(f"face {self.nl._ref(agent)}")
+        return self._do(*self._to("face", agent))
 
     def facexy(self, x: float, y: float) -> "Turtle":
         """Turn towards the point (x, y) (``facexy``)."""
-        return self.ask(f"facexy {_num(x)} {_num(y)}")
+        return self._do("facexy {0} {1}", x, y)
 
     def home(self) -> "Turtle":
         """Go to (0, 0); the heading does not change."""
-        return self.ask("home")
+        return self._do("home")
 
     def can_move(self, distance: float = 1) -> bool:
         """``can-move?``: False when the move would leave a non-wrapping world."""
-        return bool(self.of(f"can-move? {_num(distance)}"))
+        return bool(self._of("can-move? {0}", distance))
 
     def die(self) -> None:
         """Kill this turtle (``die``)."""
-        self.ask("die")
+        self._do("die")
 
     # appearance and pen
     def hide_turtle(self) -> "Turtle":
         """Make the turtle invisible (``hide-turtle``)."""
-        return self.ask("hide-turtle")
+        return self._do("hide-turtle")
 
     def show_turtle(self) -> "Turtle":
         """Make the turtle visible again (``show-turtle``)."""
-        return self.ask("show-turtle")
+        return self._do("show-turtle")
 
     ht, st = hide_turtle, show_turtle
 
     def pen_down(self) -> "Turtle":
         """Put the pen down: the turtle draws a line when it moves (``pen-down``)."""
-        return self.ask("pen-down")
+        return self._do("pen-down")
 
     def pen_up(self) -> "Turtle":
         """Lift the pen: the turtle stops drawing (``pen-up``)."""
-        return self.ask("pen-up")
+        return self._do("pen-up")
 
     def pen_erase(self) -> "Turtle":
         """Make the turtle erase the lines it moves over (``pen-erase``)."""
-        return self.ask("pen-erase")
+        return self._do("pen-erase")
 
     pd, pu, pe = pen_down, pen_up, pen_erase
 
     def stamp(self) -> "Turtle":
         """Leave an image of the turtle in the drawing."""
-        return self.ask("stamp")
+        return self._do("stamp")
 
     def stamp_erase(self) -> "Turtle":
         """Erase the drawing under the turtle's shape (``stamp-erase``)."""
-        return self.ask("stamp-erase")
+        return self._do("stamp-erase")
 
     # geometry
     def distance(self, agent: Agent) -> float:
         """Distance to a turtle or a patch (``distance``)."""
-        return self.of(f"distance {self.nl._ref(agent)}")
+        return self._of(*self._to("distance", agent))
 
     def distancexy(self, x: float, y: float) -> float:
         """Distance to the point (x, y) (``distancexy``)."""
-        return self.of(f"distancexy {_num(x)} {_num(y)}")
+        return self._of("distancexy {0} {1}", x, y)
 
     def towards(self, agent: Agent) -> float:
         """Heading pointing to ``agent``."""
-        return self.of(f"towards {self.nl._ref(agent)}")
+        return self._of(*self._to("towards", agent))
 
     def towardsxy(self, x: float, y: float) -> float:
         """Heading pointing to the point (x, y) (``towardsxy``)."""
-        return self.of(f"towardsxy {_num(x)} {_num(y)}")
+        return self._of("towardsxy {0} {1}", x, y)
 
     # patches
     def patch_here(self) -> "Patch":
         """The patch under the turtle (``patch-here``)."""
-        return self.of("patch-here")
+        return self._of("patch-here")
 
     def patch_ahead(self, distance: float) -> Optional["Patch"]:
         """The patch ``distance`` ahead of the turtle; None outside the world (``patch-ahead``)."""
-        return self.of(f"patch-ahead {_num(distance)}")
+        return self._of("patch-ahead {0}", distance)
 
     def patch_at(self, dx: float, dy: float) -> Optional["Patch"]:
         """The patch at (dx, dy) from the turtle; None outside the world (``patch-at``)."""
-        return self.of(f"patch-at {_num(dx)} {_num(dy)}")
+        return self._of("patch-at {0} {1}", dx, dy)
 
     def patch_right_and_ahead(self, angle: float, distance: float) -> Optional["Patch"]:
         """The patch ``distance`` away, ``angle`` degrees to the right of the heading; None outside the world."""
-        return self.of(f"patch-right-and-ahead {_num(angle)} {_num(distance)}")
+        return self._of("patch-right-and-ahead {0} {1}", angle, distance)
 
     def patch_left_and_ahead(self, angle: float, distance: float) -> Optional["Patch"]:
         """The patch ``distance`` away, ``angle`` degrees to the left of the heading; None outside the world."""
-        return self.of(f"patch-left-and-ahead {_num(angle)} {_num(distance)}")
+        return self._of("patch-left-and-ahead {0} {1}", angle, distance)
 
     def neighbors(self) -> List["Patch"]:
         """The 8 patches around the turtle's patch."""
-        return self.of("sort neighbors")
+        return self._of("sort neighbors")
 
     def neighbors4(self) -> List["Patch"]:
         """The 4 patches (north, east, south, west) around the turtle's patch."""
-        return self.of("sort neighbors4")
+        return self._of("sort neighbors4")
 
     # other agents
     def turtles_here(self, breed: str = "turtles") -> List["Turtle"]:
@@ -371,13 +402,13 @@ class Turtle(Agent):
         ``agents`` is NetLogo code (``"turtles"``, ``"patches"``, a breed...),
         an agent or a list of agents.
         """
-        return self.of(f"sort {'other ' if other else ''}{self.nl._set(agents)} in-radius {_num(radius)}")
+        return self._of(f"sort {'other ' if other else ''}{_braces(self.nl._set(agents))} in-radius {{0}}", radius)
 
     def in_cone(self, radius: float, angle: float, agents: Union[str, Agent, Sequence[Agent]] = "turtles",
                 other: bool = False) -> List[Agent]:
         """Agents in the vision cone of ``angle`` degrees and depth ``radius``."""
-        return self.of(f"sort {'other ' if other else ''}{self.nl._set(agents)} "
-                       f"in-cone {_num(radius)} {_num(angle)}")
+        return self._of(f"sort {'other ' if other else ''}{_braces(self.nl._set(agents))} "
+                        f"in-cone {{0}} {{1}}", radius, angle)
 
     def hatch(self, count: int = 1, breed: Optional[str] = None,
               variables: Optional[Dict[str, Any]] = None, **kwargs: Any) -> List["Turtle"]:
@@ -483,41 +514,41 @@ class Turtle(Agent):
     # gradients
     def uphill(self, patch_variable: str) -> "Turtle":
         """Move to the neighbouring patch (8 neighbours) with the highest value."""
-        self.nl.command(f"ask {self.to_netlogo()} [ uphill {self.nl._variable_name(patch_variable)} ]")
+        self._do(_braces(f"uphill {self.nl._variable_name(patch_variable)}"))
         return self
 
     def uphill4(self, patch_variable: str) -> "Turtle":
         """Move to the neighbouring patch (4 neighbours) with the highest value."""
-        self.nl.command(f"ask {self.to_netlogo()} [ uphill4 {self.nl._variable_name(patch_variable)} ]")
+        self._do(_braces(f"uphill4 {self.nl._variable_name(patch_variable)}"))
         return self
 
     def downhill(self, patch_variable: str) -> "Turtle":
         """Move to the neighbouring patch (8 neighbours) with the lowest value."""
-        self.nl.command(f"ask {self.to_netlogo()} [ downhill {self.nl._variable_name(patch_variable)} ]")
+        self._do(_braces(f"downhill {self.nl._variable_name(patch_variable)}"))
         return self
 
     def downhill4(self, patch_variable: str) -> "Turtle":
         """Move to the neighbouring patch (4 neighbours) with the lowest value."""
-        self.nl.command(f"ask {self.to_netlogo()} [ downhill4 {self.nl._variable_name(patch_variable)} ]")
+        self._do(_braces(f"downhill4 {self.nl._variable_name(patch_variable)}"))
         return self
 
     def turtles_at(self, dx: float, dy: float, breed: str = "turtles") -> List["Turtle"]:
         """Turtles on the patch at (dx, dy) from this turtle."""
-        return self.of(f"sort {breed}-at {_num(dx)} {_num(dy)}")
+        return self._of(f"sort {breed}-at {{0}} {{1}}", dx, dy)
 
     def patch_at_heading_and_distance(self, heading: float, distance: float) -> Optional["Patch"]:
         """The patch ``distance`` away in direction ``heading``; None outside the world."""
-        return self.of(f"patch-at-heading-and-distance {_num(heading)} {_num(distance)}")
+        return self._of("patch-at-heading-and-distance {0} {1}", heading, distance)
 
     # observer perspective
     def follow(self) -> "Turtle":
         """Make the observer follow this turtle."""
-        self.nl.command(f"follow {self.to_netlogo()}")
+        self.nl._call(f"follow {self._slots(0)}", *self._numbers())
         return self
 
     def ride(self) -> "Turtle":
         """Make the observer ride this turtle."""
-        self.nl.command(f"ride {self.to_netlogo()}")
+        self.nl._call(f"ride {self._slots(0)}", *self._numbers())
         return self
 
 
@@ -542,6 +573,12 @@ class Patch(Agent):
     def _key(self) -> tuple:
         return ("patch", self.pxcor, self.pycor)
 
+    def _slots(self, first: int) -> str:
+        return f"patch {{{first}}} {{{first + 1}}}"
+
+    def _numbers(self) -> tuple:
+        return (self.pxcor, self.pycor)
+
     def __repr__(self) -> str:
         return f"Patch({self.pxcor}, {self.pycor})"
 
@@ -551,11 +588,11 @@ class Patch(Agent):
 
     def neighbors(self) -> List["Patch"]:
         """The 8 patches around this patch."""
-        return self.of("sort neighbors")
+        return self._of("sort neighbors")
 
     def neighbors4(self) -> List["Patch"]:
         """The 4 patches (north, east, south, west) around this patch."""
-        return self.of("sort neighbors4")
+        return self._of("sort neighbors4")
 
     def turtles_here(self, breed: str = "turtles") -> List[Turtle]:
         """Turtles standing on this patch, optionally of one breed (``turtles-here``)."""
@@ -563,28 +600,28 @@ class Patch(Agent):
 
     def patch_at(self, dx: int, dy: int) -> Optional["Patch"]:
         """The patch at (dx, dy) from this patch; None outside the world (``patch-at``)."""
-        return self.of(f"patch-at {_num(dx)} {_num(dy)}")
+        return self._of("patch-at {0} {1}", dx, dy)
 
     def distance(self, agent: Agent) -> float:
         """Distance from the center of this patch to a turtle or a patch (``distance``)."""
-        return self.of(f"distance {self.nl._ref(agent)}")
+        return self._of(*self._to("distance", agent))
 
     def distancexy(self, x: float, y: float) -> float:
         """Distance from the center of this patch to the point (x, y) (``distancexy``)."""
-        return self.of(f"distancexy {_num(x)} {_num(y)}")
+        return self._of("distancexy {0} {1}", x, y)
 
     def in_radius(self, radius: float, agents: Union[str, Agent, Sequence[Agent]] = "patches",
                   other: bool = False) -> List[Agent]:
         """Agents of ``agents`` within ``radius`` (this patch included unless ``other``)."""
-        return self.of(f"sort {'other ' if other else ''}{self.nl._set(agents)} in-radius {_num(radius)}")
+        return self._of(f"sort {'other ' if other else ''}{_braces(self.nl._set(agents))} in-radius {{0}}", radius)
 
     def turtles_at(self, dx: int, dy: int, breed: str = "turtles") -> List[Turtle]:
         """Turtles on the patch at (dx, dy) from this patch."""
-        return self.of(f"sort {breed}-at {_num(dx)} {_num(dy)}")
+        return self._of(f"sort {breed}-at {{0}} {{1}}", dx, dy)
 
     def patch_at_heading_and_distance(self, heading: float, distance: float) -> Optional["Patch"]:
         """The patch ``distance`` away in direction ``heading``; None outside the world."""
-        return self.of(f"patch-at-heading-and-distance {_num(heading)} {_num(distance)}")
+        return self._of("patch-at-heading-and-distance {0} {1}", heading, distance)
 
     def sprout(self, count: int = 1, breed: Optional[str] = None,
                variables: Optional[Dict[str, Any]] = None, **kwargs: Any) -> List[Turtle]:
@@ -620,6 +657,12 @@ class Link(Agent):
         if self._singular is None:
             self._singular = self.nl._link_singular(self.breed)
         return f"{self._singular} {self.end1_who} {self.end2_who}"
+
+    def _slots(self, first: int) -> str:
+        return f"{self.ref.split()[0]} {{{first}}} {{{first + 1}}}"
+
+    def _numbers(self) -> tuple:
+        return (self.end1_who, self.end2_who)
 
     def _key(self) -> tuple:
         ends = (self.end1_who, self.end2_who)
@@ -665,29 +708,29 @@ class Link(Agent):
     @property
     def length(self) -> float:
         """Distance between the two ends (``link-length``)."""
-        return self.of("link-length")
+        return self._of("link-length")
 
     @property
     def heading(self) -> float:
         """Heading from end1 to end2 (``link-heading``)."""
-        return self.of("link-heading")
+        return self._of("link-heading")
 
     def die(self) -> None:
         """Remove this link (``die``)."""
-        self.ask("die")
+        self._do("die")
 
     def hide_link(self) -> "Link":
         """Make the link invisible (``hide-link``)."""
-        return self.ask("hide-link")
+        return self._do("hide-link")
 
     def show_link(self) -> "Link":
         """Make the link visible again (``show-link``)."""
-        return self.ask("show-link")
+        return self._do("show-link")
 
     def tie(self) -> "Link":
         """Make end2 follow end1's movements and turns."""
-        return self.ask("tie")
+        return self._do("tie")
 
     def untie(self) -> "Link":
         """Free end2 from end1's movements (``untie``)."""
-        return self.ask("untie")
+        return self._do("untie")

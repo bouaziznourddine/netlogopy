@@ -255,12 +255,12 @@ def get_random_ycor(n: NetLogo) -> float:
 
 def set_patch_color(n: NetLogo, x: int, y: int, color: float) -> None:
     """Set the color of the patch at (x, y)."""
-    n.command(f"ask patch {to_netlogo(x)} {to_netlogo(y)} [ set pcolor {to_netlogo(color)} ]")
+    n._call("ask patch {0} {1} [ set pcolor {2} ]", x, y, color)
 
 
 def get_patch_color(n: NetLogo, x: int, y: int) -> float:
     """Color of the patch at (x, y)."""
-    return n.report(f"[pcolor] of patch {to_netlogo(x)} {to_netlogo(y)}")
+    return n._call("[pcolor] of patch {0} {1}", x, y, reporter=True)
 
 
 def getxyturtle(n: NetLogo, turtle_obj: Turtle) -> List[float]:

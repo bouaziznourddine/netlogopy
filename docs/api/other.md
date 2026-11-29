@@ -29,3 +29,5 @@
 ::: netlogopy.netlogo_version
 
 ::: netlogopy.jvm_info
+
+::: netlogopy.run_with_window

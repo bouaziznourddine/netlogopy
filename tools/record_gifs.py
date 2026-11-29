@@ -63,6 +63,9 @@ RECORDINGS = [
     ("experiment", "advanced/32-experiment.py", "view", 2, 360),
     # several sessions at once, in threads: their views side by side
     ("two-models", "advanced/33-two-models.py", "views-ticks", 3, 560),
+    # runs made step by step by netlogopy (a Gymnasium environment, run_until): a frame every `every` steps
+    ("gym-environment", "advanced/47-gym-environment.py", "view-steps", 10, 380),
+    ("language-model", "advanced/48-language-model-agent.py", "view-ticks", 1, 380),
 ]
 FRAME_MS = 80          # time per frame in the GIF
 HOLD_MS = 1500         # last frame, and the final pause of each example
@@ -138,7 +141,7 @@ def record(name, script, capture, every, width):
     folder = tempfile.mkdtemp(prefix=f"netlogopy-{name}-")
     recorder = Recorder(capture, every, folder)
     original_init, original_sleep, original_close = core.NetLogo.__init__, time.sleep, core.NetLogo.close
-    original_go, original_tick = core.NetLogo.go, core.NetLogo.tick
+    original_go, original_tick, original_step = core.NetLogo.go, core.NetLogo.tick, core.NetLogo._step
 
     def init(self, *args, **kwargs):
         original_init(self, *args, **kwargs)
@@ -151,7 +154,7 @@ def record(name, script, capture, every, width):
 
     def stepped(original):
         def step(self, *args, **kwargs):
-            original(self, *args, **kwargs)
+            result = original(self, *args, **kwargs)
             if capture == "views-ticks":
                 key = id(self)
                 with recorder.lock:
@@ -163,6 +166,7 @@ def record(name, script, capture, every, width):
                     recorder.snap_views(self)
             elif recorder.session() is self:
                 recorder.sleep(0)
+            return result
         return step
 
     if capture.startswith("view"):
@@ -172,6 +176,8 @@ def record(name, script, capture, every, width):
     core.NetLogo.__init__, core.NetLogo.close, time.sleep = init, close, recorder.sleep
     if capture.endswith("-ticks"):
         core.NetLogo.go, core.NetLogo.tick = stepped(original_go), stepped(original_tick)
+    if capture.endswith("-steps"):
+        core.NetLogo._step = stepped(original_step)
     cwd = os.getcwd()
     try:
         os.chdir(folder)
@@ -179,7 +185,7 @@ def record(name, script, capture, every, width):
     finally:
         os.chdir(cwd)
         core.NetLogo.__init__, core.NetLogo.close, time.sleep = original_init, original_close, original_sleep
-        core.NetLogo.go, core.NetLogo.tick = original_go, original_tick
+        core.NetLogo.go, core.NetLogo.tick, core.NetLogo._step = original_go, original_tick, original_step
     try:
         return assemble(name, recorder.frames, width)
     finally:

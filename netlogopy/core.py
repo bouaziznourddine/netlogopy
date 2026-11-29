@@ -22,7 +22,7 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from . import _java
 from .agents import Agent, Link, Patch, Turtle, assignments, variable_name
-from .convert import Code, _c, from_java, to_netlogo
+from .convert import Code, _c, _is_literal, from_java, java_numbers, to_netlogo
 from .errors import NetLogoCompileError, NetLogoError, NetLogoRuntimeError
 from .widgets import WidgetsMixin
 
@@ -272,9 +272,11 @@ class NetLogo(WidgetsMixin):
             # Checked before anything starts: a process can open the NetLogo window only once.
             raise FileNotFoundError(f"NetLogo model not found: {_path(model)}")
         self._lock = threading.RLock()
-        self._cache: "OrderedDict[Tuple[bool, str], Any]" = OrderedDict()
+        self._cache: "OrderedDict[Tuple[Any, str], Any]" = OrderedDict()
         self._owner: Any = None
         self._observer: Any = None
+        self._channel = True                       # values can travel beside the code (see _call)
+        self._thunks = True                        # reporters can be observed in this thread (see _observe_java)
         self._patch_class: Any = None
         self._singulars: Dict[str, str] = {}
         self._alias_clash: Dict[str, bool] = {}    # alias -> the model has a variable spelled so
@@ -443,32 +445,60 @@ class NetLogo(WidgetsMixin):
             self._check_open()
             return
         with self._lock:
-            if self.gui:
-                self._gui_command(source)
-                return
-            procedure = self._compile(source, reporter=False)
-            try:
-                self._ws.runCompiledCommands(self._job_owner(), procedure)
-            except self._java_exception as exc:
-                raise _error_from_java(exc, source) from None
-            self._raise_logo_exception(source)
+            self._execute(source, source)
+
+    def _execute(self, code: str, source: str) -> None:
+        """Run ``code``; errors name ``source``, the code as the user wrote it."""
+        if self.gui:
+            self._gui_command(code, source)
+            return
+        try:
+            procedure = self._compile(code, reporter=False)
+        except NetLogoCompileError as exc:
+            raise NetLogoCompileError(exc.message, source) from None
+        try:
+            self._ws.runCompiledCommands(self._job_owner(), procedure)
+        except self._java_exception as exc:
+            raise _error_from_java(exc, source) from None
+        self._raise_logo_exception(source)
 
     # In the NetLogo window, runtime errors only reach NetLogo's error dialog.
     # Commands therefore run inside `carefully`; on error the message is parked
     # in the plabel of the corner patch, read back, and the plabel restored.
+    # The handler ends with `stop`: NetLogo then reports that the commands
+    # stopped, which tells that there is an error to read.
     _GUI_MARK = "__netlogopy_error__"
     _GUI_SINK = "patch min-pxcor min-pycor"
+    _GUI_PARK = f"ask {_GUI_SINK} [ set plabel (list {to_netlogo(_GUI_MARK)} error-message plabel) ]"
+    _GUI_NEXT = "__netlogopy_next__"
 
-    def _gui_command(self, source: str) -> None:
-        self._compile(source, reporter=False)      # compile errors name the user's code
-        wrapped = (f"let __netlogopy-plabel [plabel] of {self._GUI_SINK}\n"
-                   f"carefully [\n{source}\n] [ ask {self._GUI_SINK} [ set plabel "
-                   f"(list {to_netlogo(self._GUI_MARK)} error-message __netlogopy-plabel) ] ]")
-        self._run_commands(wrapped, source)
+    def _gui_compile(self, wrapped: str, code: str, source: str) -> Any:
+        try:
+            return self._compile(wrapped, reporter=False)
+        except NetLogoCompileError as exc:
+            try:
+                self._compile(code, reporter=False)    # the error of the code alone, when it has one
+            except NetLogoCompileError as plain:
+                raise NetLogoCompileError(plain.message, source) from None
+            raise NetLogoCompileError(exc.message, source) from None
+
+    def _gui_run(self, procedure: Any, source: str) -> bool:
+        try:
+            return bool(self._ws.runCompiledCommands(self._job_owner(), procedure))
+        except self._java_exception as exc:
+            raise _error_from_java(exc, source) from None
+
+    def _gui_error(self, source: str) -> None:
+        """Raise the error parked by the last commands, if there is one."""
         sink = self.report(f"[plabel] of {self._GUI_SINK}")
         if isinstance(sink, list) and len(sink) == 3 and sink[0] == self._GUI_MARK:
             self._run_commands(f"ask {self._GUI_SINK} [ set plabel item 2 plabel ]", source)
             raise NetLogoRuntimeError(str(sink[1]), source)
+
+    def _gui_command(self, code: str, source: str) -> None:
+        wrapped = f"carefully [\n{code}\n] [ {self._GUI_PARK} stop ]"
+        if self._gui_run(self._gui_compile(wrapped, code, source), source):
+            self._gui_error(source)
 
     def _run_commands(self, code: str, source: str) -> None:
         procedure = self._compile(code, reporter=False)
@@ -482,18 +512,26 @@ class NetLogo(WidgetsMixin):
     # commands stopped.  A background run does the same.
     _STEP_END = "\n__experimentstepend"
 
-    def _step(self, source: str) -> bool:
-        """Run ``source`` as one step of a run; True when it ended with ``stop``.
+    # The condition that ends a run is checked in the same NetLogo call as the
+    # step, inside `with-local-randomness`: the random numbers it may draw do
+    # not change the course of the model.
+    _UNTIL = "let __netlogopy-end false with-local-randomness [ set __netlogopy-end ({0}\n) ]\n"
 
-        In the NetLogo window the answer is always False: commands run there
-        inside ``carefully`` (see above), which hides the ``stop`` of the model.
+    def _step(self, source: str, until: Optional[str] = None) -> bool:
+        """Run ``source`` as one step of a run; True when the run is over.
+
+        The run is over when the model stopped (its code called ``stop``) or,
+        before the step, when the reporter ``until`` is true: the step is
+        then not made.
         """
         with self._lock:
+            if until is not None:
+                self._compile(until, reporter=True)    # its errors name the condition
             if self.gui:
-                self._gui_command(source)
-                return False
+                return self._gui_step(source, until)
+            check = self._UNTIL.format(until) + "if __netlogopy-end [ stop ]\n" if until is not None else ""
             try:
-                procedure = self._compile(source + self._STEP_END, reporter=False)
+                procedure = self._compile(check + source + self._STEP_END, reporter=False)
             except NetLogoCompileError as exc:     # the error is about the user's code
                 raise NetLogoCompileError(exc.message, source) from None
             try:
@@ -502,6 +540,71 @@ class NetLogo(WidgetsMixin):
                 raise _error_from_java(exc, source) from None
             self._raise_logo_exception(source)
             return stopped
+
+    def _gui_step(self, source: str, until: Optional[str] = None) -> bool:
+        # `carefully` runs its commands as a job of their own, so the `stop` of
+        # the model does not reach the commands around it.  Inside that job, the
+        # primitive that ends the turn of a "forever" button ends the job when the
+        # model stopped; otherwise the next command runs: an error with a mark,
+        # which the handler turns into a `stop` of the whole.  NetLogo's answer
+        # is then "stopped" for a step that went to its end.
+        # A true condition ends the job at once: a `stop` at its top level.
+        check = self._UNTIL.format(until) + "if __netlogopy-end [ stop ]\n" if until is not None else ""
+        wrapped = (f"carefully [\n{check}{source}\n__foreverbuttonend\nerror {to_netlogo(self._GUI_NEXT)} ] "
+                   f"[ ifelse error-message = {to_netlogo(self._GUI_NEXT)} [ stop ] [ {self._GUI_PARK} ] ]")
+        if self._gui_run(self._gui_compile(wrapped, source, source), source):
+            return False
+        self._gui_error(source)
+        return True
+
+    # A new value written in the text of a command makes NetLogo compile a new
+    # command (3 to 15 ms).  Plain values (numbers, strings, booleans and lists
+    # of them) therefore travel beside the code: as text in a field of the
+    # workspace, which NetLogo code reads with `read-from-string`.  The code is
+    # the same for every value, and compiled once.
+    _VALUES = "read-from-string behaviorspace-experiment-name"
+
+    def _call(self, template: str, *values: Any, reporter: bool = False, observe: bool = False) -> Any:
+        """Run ``template``, in which ``{0}``, ``{1}``... stand for ``values``."""
+        plain: Optional[List[Any]] = [] if self._channel and values else None
+        if plain is not None:
+            for value in values:
+                if type(value).__module__ == "numpy" and hasattr(value, "tolist"):
+                    value = value.tolist()
+                if isinstance(value, (tuple, range)):
+                    value = list(value)
+                if not _is_literal(value):
+                    plain = None
+                    break
+                plain.append(value)
+        if plain is None:
+            code = template.format(*[to_netlogo(value) for value in values])
+            if reporter:
+                return self.report(code, observe=observe)
+            return self.command(code)
+        text = to_netlogo(plain)
+        slots = [f"(item {index} __v)" for index in range(len(plain))]
+        if reporter:
+            code = f"(runresult [ __v -> {template.format(*slots)} ] {self._VALUES})"
+        else:
+            code = f"let __v {self._VALUES}\n{template.format(*slots)}"
+        with self._lock:
+            self._check_open()
+            try:
+                previous = self._ws.behaviorSpaceExperimentName()
+                self._ws.behaviorSpaceExperimentName(text)
+            except (AttributeError, TypeError):    # a NetLogo without this field
+                self._channel = False
+                return self._call(template, *values, reporter=reporter, observe=observe)
+            try:
+                if reporter:
+                    return self.report(code, observe=observe)
+                return self._execute(code, code)
+            except NetLogoError as exc:            # the error shows the code with its values
+                shown = template.format(*[to_netlogo(value) for value in plain])
+                raise type(exc)(exc.message, shown, exc.context) from None
+            finally:
+                self._ws.behaviorSpaceExperimentName(previous)
 
     # ─── agent variables through NetLogo's Java API ──────────────────────────
     # Reading or writing one variable of one agent does not need NetLogo code:
@@ -691,6 +794,10 @@ class NetLogo(WidgetsMixin):
     def report_java(self, reporter: str, *, observe: bool = False) -> Any:
         """Like :meth:`report` but return the raw Java object."""
         with self._lock:
+            if observe and self._thunks and not self.gui:
+                found, result = self._observe_java(reporter)
+                if found:
+                    return result
             procedure = self._compile(reporter, reporter=True)
             try:
                 owner = self._observer_owner() if observe else self._job_owner()
@@ -702,6 +809,45 @@ class NetLogo(WidgetsMixin):
                 message = _java_message(result)
                 raise NetLogoRuntimeError(message, reporter, _java_context(result, message))
             return result
+
+    def _observe_java(self, reporter: str) -> Tuple[bool, Any]:
+        """Evaluate ``reporter`` as NetLogo evaluates the pens of its plots.
+
+        NetLogo then runs it in the calling thread, with a random generator of
+        its own: about twenty times faster after a command than a reporter
+        handed to NetLogo's job thread.  Headless only (in the window, the
+        view is drawn from the same data by another thread).  Returns
+        ``(False, None)`` when this NetLogo has no such way.
+        """
+        self._check_open()
+        key = ("observe", reporter)
+        thunk = self._cache.get(key)
+        try:
+            if thunk is None:
+                _java.ensure_context_class_loader()
+                try:
+                    thunk = self._ws.makeReporterThunk(reporter, "netlogopy-observe")
+                except self._java_exception as exc:
+                    raise _error_from_java(exc, reporter) from None
+                if len(reporter) <= _CACHE_MAX_SOURCE:
+                    self._cache[key] = thunk
+                    if len(self._cache) > _CACHE_SIZE:
+                        self._cache.popitem(last=False)
+            else:
+                self._cache.move_to_end(key)
+            result = thunk.call()
+            failed = result.isFailure()
+        except (AttributeError, TypeError):        # another NetLogo: the usual way
+            self._thunks = False
+            self._cache.pop(key, None)
+            return False, None
+        except self._java_exception as exc:
+            raise _error_from_java(exc, reporter) from None
+        if failed:
+            error = result.failed().get()
+            message = _java_message(error)
+            raise NetLogoRuntimeError(message, reporter, _java_context(error, message))
+        return True, result.get()
 
     def _compile(self, source: str, reporter: bool) -> Any:
         self._check_open()
@@ -797,8 +943,9 @@ class NetLogo(WidgetsMixin):
             The number of times ``command`` ran.
         """
         steps = 0
-        while (max_steps is None or steps < max_steps) and not self.observe(condition):
-            self.command(command)
+        while max_steps is None or steps < max_steps:
+            if self._step(command, until=condition):   # the condition is true, or the model stopped
+                break
             steps += 1
         return steps
 
@@ -1286,7 +1433,7 @@ class NetLogo(WidgetsMixin):
 
     def tick_advance(self, amount: float) -> None:
         """Advance the tick counter by ``amount``, which may be fractional (NetLogo ``tick-advance``)."""
-        self.command(f"tick-advance {to_netlogo(amount)}")
+        self._call("tick-advance {0}", amount)
 
     def reset_ticks(self) -> None:
         """Set the tick counter to zero and set up the plots (NetLogo ``reset-ticks``)."""
@@ -1303,7 +1450,7 @@ class NetLogo(WidgetsMixin):
 
     def set_global(self, name: str, value: Any) -> None:
         """Set a global variable (sliders, switches, choosers and inputs included)."""
-        self.command(f"set {name} {to_netlogo(value)}")
+        self._call("set " + name.replace("{", "{{").replace("}", "}}") + " {0}", value)
 
     def global_names(self) -> List[str]:
         """Names of the model's globals, interface widgets included (lower case)."""
@@ -1359,7 +1506,7 @@ class NetLogo(WidgetsMixin):
 
     def set_patch_size(self, size: float) -> None:
         """Set the size of a patch in the view, in pixels (NetLogo ``set-patch-size``)."""
-        self.command(f"set-patch-size {to_netlogo(size)}")
+        self._call("set-patch-size {0}", size)
 
     @property
     def wrap_x(self) -> bool:
@@ -1697,8 +1844,8 @@ class NetLogo(WidgetsMixin):
         return sorted(added)
 
     # ─── patches in bulk ──────────────────────────────────────────────────────
-    _GRID = ("map [ __y -> map [ __x -> [{var}] of patch __x __y ] "
-             "(range min-pxcor (max-pxcor + 1)) ] (range max-pycor (min-pycor - 1) -1)")
+    # `sort patches` gives the patches row by row from the top, left to right.
+    _GRID = "map [ __p -> [{var}] of __p ] sort patches"
 
     def patch_grid(self, variable: str = "pcolor", *, as_array: bool = False) -> Any:
         """A patch variable for the whole world, as rows from top (max-pycor) to bottom.
@@ -1715,7 +1862,22 @@ class NetLogo(WidgetsMixin):
         list of list or numpy.ndarray
             ``grid[row][col]`` is the patch ``(min_pxcor + col, max_pycor - row)``.
         """
-        grid = self.report(self._GRID.format(var=self._variable_name(variable)))
+        source = self._GRID.format(var=self._variable_name(variable))
+        with self._lock:
+            cells = self.report_java(source)
+            height, width = self.world_height, self.world_width
+            numbers = java_numbers(cells)
+            if numbers is None:
+                try:
+                    flat = from_java(cells, self)
+                except self._java_exception as exc:
+                    raise _error_from_java(exc, source) from None
+        if numbers is not None:
+            if as_array:
+                import numpy
+                return numpy.array(numbers, dtype=float).reshape(height, width)
+            flat = numbers.tolist()
+        grid = [flat[start:start + width] for start in range(0, len(flat), width)]
         if as_array:
             import numpy
             return numpy.array(grid)
@@ -1732,6 +1894,11 @@ class NetLogo(WidgetsMixin):
         if len(rows) != height or any(len(row) != width for row in rows):
             raise shape
         name = self._variable_name(variable)
+        cells = [cell for row in rows for cell in row]
+        if self._channel and _is_literal(cells):
+            # Plain values: one command, the same for every grid (see _call).
+            self._call(f"(foreach sort patches {{0}} [ [__p __c] -> ask __p [ set {name} __c ] ])", cells)
+            return
         try:
             self.command(
                 f"(foreach (range max-pycor (min-pycor - 1) -1) {to_netlogo(rows)} [ [__y __row] -> "
@@ -1756,7 +1923,7 @@ class NetLogo(WidgetsMixin):
         if neighbors not in (4, 8):
             raise ValueError("neighbors must be 4 or 8")
         primitive = "diffuse4" if neighbors == 4 else "diffuse"
-        self.command(f"{primitive} {self._variable_name(variable)} {to_netlogo(rate)}")
+        self._call(f"{primitive} {self._variable_name(variable)} {{0}}", rate)
 
     def import_pcolors(self, path: PathLike, rgb: bool = False) -> None:
         """Color the patches from an image."""
@@ -1765,13 +1932,13 @@ class NetLogo(WidgetsMixin):
 
     def import_drawing(self, path: PathLike) -> None:
         """Show an image in the drawing layer (a background behind the turtles)."""
-        self.command(f"import-drawing {to_netlogo(_path(path))}")
+        self._call("import-drawing {0}", _path(path))
 
     # ─── files ────────────────────────────────────────────────────────────────
     def export_view(self, path: PathLike) -> str:
         """Save an image (PNG) of the view; returns its absolute path."""
         path = _path(path)
-        self.command(f"export-view {to_netlogo(path)}")
+        self._call("export-view {0}", path)
         return path
 
     def _view_image(self) -> Any:
@@ -1861,101 +2028,103 @@ class NetLogo(WidgetsMixin):
         if not self.gui:
             raise NetLogoError("export_interface needs the NetLogo window (gui=True)")
         path = _path(path)
-        self.command(f"export-interface {to_netlogo(path)}")
+        self._call("export-interface {0}", path)
         return path
 
     def export_world(self, path: PathLike) -> str:
         """Save the complete state of the model (CSV)."""
         path = _path(path)
-        self.command(f"export-world {to_netlogo(path)}")
+        self._call("export-world {0}", path)
         return path
 
     def import_world(self, path: PathLike) -> None:
         """Restore a state saved by :meth:`export_world`."""
-        self.command(f"import-world {to_netlogo(_path(path))}")
+        self._call("import-world {0}", _path(path))
 
     def export_output(self, path: PathLike) -> str:
         """Save the text of the Output widget to a file (``export-output``); returns its absolute path."""
         path = _path(path)
-        self.command(f"export-output {to_netlogo(path)}")
+        self._call("export-output {0}", path)
         return path
 
     def export_plot(self, plot: str, path: PathLike) -> str:
         """Save the data of plot ``plot`` as CSV (``export-plot``); returns the absolute path."""
         path = _path(path)
-        self.command(f"export-plot {to_netlogo(plot)} {to_netlogo(path)}")
+        self._call("export-plot {0} {1}", plot, path)
         return path
 
     def export_all_plots(self, path: PathLike) -> str:
         """Save the data of every plot as CSV (``export-all-plots``); returns the absolute path."""
         path = _path(path)
-        self.command(f"export-all-plots {to_netlogo(path)}")
+        self._call("export-all-plots {0}", path)
         return path
 
     # ─── output ───────────────────────────────────────────────────────────────
     def show(self, value: Any) -> None:
         """NetLogo ``show`` (command center in the GUI, stdout when headless)."""
-        self.command(f"show {to_netlogo(value)}")
+        self._call("show {0}", value)
 
     def output_print(self, value: Any) -> None:
         """Print to the model's Output widget."""
-        self.command(f"output-print {to_netlogo(value)}")
+        self._call("output-print {0}", value)
 
     def output_show(self, value: Any) -> None:
         """Print a value to the Output widget, preceded by ``observer:`` (NetLogo ``output-show``)."""
-        self.command(f"output-show {to_netlogo(value)}")
+        self._call("output-show {0}", value)
 
     def output_type(self, value: Any) -> None:
         """Print a value to the Output widget without a new line (NetLogo ``output-type``)."""
-        self.command(f"output-type {to_netlogo(value)}")
+        self._call("output-type {0}", value)
 
     def output_write(self, value: Any) -> None:
         """Print a value to the Output widget as NetLogo code, without a new line (NetLogo ``output-write``)."""
-        self.command(f"output-write {to_netlogo(value)}")
+        self._call("output-write {0}", value)
 
     def clear_output(self) -> None:
         """Erase the text of the Output widget (NetLogo ``clear-output``)."""
         self.command("clear-output")
 
     # ─── plots ────────────────────────────────────────────────────────────────
-    def _plot_target(self, plot: Optional[str], pen: Optional[str]) -> str:
-        parts = []
+    def _plot(self, template: str, plot: Optional[str], pen: Optional[str], *values: Any) -> None:
+        """Run a plotting command on the current, or given, plot and pen."""
+        target = ""
         if plot is not None:
-            parts.append(f"set-current-plot {to_netlogo(plot)}")
+            target += f"set-current-plot {{{len(values)}}} "
+            values += (plot,)
         if pen is not None:
-            parts.append(f"set-current-plot-pen {to_netlogo(pen)}")
-        return " ".join(parts) + (" " if parts else "")
+            target += f"set-current-plot-pen {{{len(values)}}} "
+            values += (pen,)
+        self._call(target + template, *values)
 
     def set_current_plot(self, plot: str) -> None:
         """Choose the plot the next plotting commands act on (NetLogo ``set-current-plot``)."""
-        self.command(f"set-current-plot {to_netlogo(plot)}")
+        self._call("set-current-plot {0}", plot)
 
     def set_current_plot_pen(self, pen: str) -> None:
         """Choose the pen of the current plot the next commands act on (``set-current-plot-pen``)."""
-        self.command(f"set-current-plot-pen {to_netlogo(pen)}")
+        self._call("set-current-plot-pen {0}", pen)
 
     def create_temporary_plot_pen(self, pen: str) -> None:
         """Create a pen in the current plot and make it current (``create-temporary-plot-pen``)."""
-        self.command(f"create-temporary-plot-pen {to_netlogo(pen)}")
+        self._call("create-temporary-plot-pen {0}", pen)
 
     def plot(self, y: float, *, plot: Optional[str] = None, pen: Optional[str] = None) -> None:
         """Add a point to the current (or given) plot pen."""
-        self.command(self._plot_target(plot, pen) + f"plot {to_netlogo(y)}")
+        self._plot("plot {0}", plot, pen, y)
 
     def plotxy(self, x: float, y: float, *, plot: Optional[str] = None,
                pen: Optional[str] = None) -> None:
         """Add the point (x, y) to the current (or given) plot pen (NetLogo ``plotxy``)."""
-        self.command(self._plot_target(plot, pen) + f"plotxy {to_netlogo(x)} {to_netlogo(y)}")
+        self._plot("plotxy {0} {1}", plot, pen, x, y)
 
     def histogram(self, values: Union[str, Sequence[float]], *, plot: Optional[str] = None,
                   pen: Optional[str] = None) -> None:
         """Histogram of a list of numbers, or of a NetLogo list reporter."""
-        source = values if isinstance(values, str) else to_netlogo(list(values))
-        self.command(self._plot_target(plot, pen) + f"histogram {source}")
+        self._plot("histogram {0}", plot, pen, Code(values) if isinstance(values, str) else list(values))
 
     def clear_plot(self, plot: Optional[str] = None) -> None:
         """Erase the current (or given) plot (NetLogo ``clear-plot``)."""
-        self.command(self._plot_target(plot, None) + "clear-plot")
+        self._plot("clear-plot", plot, None)
 
     def clear_all_plots(self) -> None:
         """Erase every plot of the model (NetLogo ``clear-all-plots``)."""
@@ -1963,7 +2132,7 @@ class NetLogo(WidgetsMixin):
 
     def set_plot_pen_color(self, color: Any) -> None:
         """Set the color of the current plot pen (NetLogo ``set-plot-pen-color``)."""
-        self.command(f"set-plot-pen-color {to_netlogo(color)}")
+        self._call("set-plot-pen-color {0}", color)
 
     def set_plot_pen_mode(self, mode: int) -> None:
         """0 = line, 1 = bar, 2 = point."""
@@ -1971,7 +2140,7 @@ class NetLogo(WidgetsMixin):
 
     def set_plot_pen_interval(self, interval: float) -> None:
         """Set how far ``plot`` moves the current pen along x (NetLogo ``set-plot-pen-interval``)."""
-        self.command(f"set-plot-pen-interval {to_netlogo(interval)}")
+        self._call("set-plot-pen-interval {0}", interval)
 
     def plot_pen_down(self) -> None:
         """Put the current plot pen down, so that it draws (NetLogo ``plot-pen-down``)."""
@@ -1991,11 +2160,11 @@ class NetLogo(WidgetsMixin):
 
     def set_plot_x_range(self, minimum: float, maximum: float) -> None:
         """Set the bounds of the x axis of the current plot (NetLogo ``set-plot-x-range``)."""
-        self.command(f"set-plot-x-range {to_netlogo(minimum)} {to_netlogo(maximum)}")
+        self._call("set-plot-x-range {0} {1}", minimum, maximum)
 
     def set_plot_y_range(self, minimum: float, maximum: float) -> None:
         """Set the bounds of the y axis of the current plot (NetLogo ``set-plot-y-range``)."""
-        self.command(f"set-plot-y-range {to_netlogo(minimum)} {to_netlogo(maximum)}")
+        self._call("set-plot-y-range {0} {1}", minimum, maximum)
 
     def auto_plot_on(self) -> None:
         """Let the current plot rescale its axes by itself (NetLogo ``auto-plot-on``)."""
@@ -2012,7 +2181,7 @@ class NetLogo(WidgetsMixin):
 
     def plot_pen_exists(self, name: str) -> bool:
         """True when the current plot has a pen called ``name`` (NetLogo ``plot-pen-exists?``)."""
-        return bool(self.report(f"plot-pen-exists? {to_netlogo(name)}"))
+        return bool(self._call("plot-pen-exists? {0}", name, reporter=True))
 
     def plot_x_range(self) -> Tuple[float, float]:
         """(minimum, maximum) of the x axis of the current plot."""
@@ -2213,27 +2382,27 @@ class NetLogo(WidgetsMixin):
     # ─── random numbers (NetLogo's generator, so runs stay reproducible) ──────
     def random(self, n: int) -> int:
         """Random integer in [0, n)."""
-        return int(self.report(f"random {to_netlogo(n)}"))
+        return int(self._call("random {0}", n, reporter=True))
 
     def random_float(self, n: float) -> float:
         """Random float in [0, n) (NetLogo ``random-float``)."""
-        return self.report(f"random-float {to_netlogo(n)}")
+        return self._call("random-float {0}", n, reporter=True)
 
     def random_normal(self, mean: float, standard_deviation: float) -> float:
         """Random float drawn from a normal distribution (NetLogo ``random-normal``)."""
-        return self.report(f"random-normal {to_netlogo(mean)} {to_netlogo(standard_deviation)}")
+        return self._call("random-normal {0} {1}", mean, standard_deviation, reporter=True)
 
     def random_poisson(self, mean: float) -> int:
         """Random integer drawn from a Poisson distribution (NetLogo ``random-poisson``)."""
-        return int(self.report(f"random-poisson {to_netlogo(mean)}"))
+        return int(self._call("random-poisson {0}", mean, reporter=True))
 
     def random_exponential(self, mean: float) -> float:
         """Random float drawn from an exponential distribution (NetLogo ``random-exponential``)."""
-        return self.report(f"random-exponential {to_netlogo(mean)}")
+        return self._call("random-exponential {0}", mean, reporter=True)
 
     def random_gamma(self, alpha: float, lambda_: float) -> float:
         """Random float drawn from a gamma distribution of parameters alpha and lambda (``random-gamma``)."""
-        return self.report(f"random-gamma {to_netlogo(alpha)} {to_netlogo(lambda_)}")
+        return self._call("random-gamma {0} {1}", alpha, lambda_, reporter=True)
 
     def random_xcor(self) -> float:
         """Random x coordinate inside the world (NetLogo ``random-xcor``)."""
@@ -2254,41 +2423,39 @@ class NetLogo(WidgetsMixin):
     # ─── colors, angles ───────────────────────────────────────────────────────
     def scale_color(self, color: float, value: float, minimum: float, maximum: float) -> float:
         """Shade of ``color`` proportional to ``value`` between two bounds."""
-        return self.report(f"scale-color {to_netlogo(color)} {to_netlogo(value)} "
-                           f"{to_netlogo(minimum)} {to_netlogo(maximum)}")
+        return self._call("scale-color {0} {1} {2} {3}", color, value, minimum, maximum, reporter=True)
 
     def shade_of(self, color1: float, color2: float) -> bool:
         """True when the two colors are shades of the same hue (NetLogo ``shade-of?``)."""
-        return bool(self.report(f"shade-of? {to_netlogo(color1)} {to_netlogo(color2)}"))
+        return bool(self._call("shade-of? {0} {1}", color1, color2, reporter=True))
 
     def wrap_color(self, number: float) -> float:
         """Bring a number into NetLogo's color range, 0 to 140 excluded (NetLogo ``wrap-color``)."""
-        return self.report(f"wrap-color {to_netlogo(number)}")
+        return self._call("wrap-color {0}", number, reporter=True)
 
     def extract_rgb(self, color: Any) -> List[float]:
         """``[red, green, blue]`` of a NetLogo color (NetLogo ``extract-rgb``)."""
-        return self.report(f"extract-rgb {to_netlogo(color)}")
+        return self._call("extract-rgb {0}", color, reporter=True)
 
     def extract_hsb(self, color: Any) -> List[float]:
         """``[hue, saturation, brightness]`` of a NetLogo color (NetLogo ``extract-hsb``)."""
-        return self.report(f"extract-hsb {to_netlogo(color)}")
+        return self._call("extract-hsb {0}", color, reporter=True)
 
     def approximate_rgb(self, red: float, green: float, blue: float) -> float:
         """NetLogo color number closest to an RGB color."""
-        return self.report(f"approximate-rgb {to_netlogo(red)} {to_netlogo(green)} {to_netlogo(blue)}")
+        return self._call("approximate-rgb {0} {1} {2}", red, green, blue, reporter=True)
 
     def approximate_hsb(self, hue: float, saturation: float, brightness: float) -> float:
         """NetLogo color number closest to an HSB color (NetLogo ``approximate-hsb``)."""
-        return self.report(f"approximate-hsb {to_netlogo(hue)} {to_netlogo(saturation)} "
-                           f"{to_netlogo(brightness)}")
+        return self._call("approximate-hsb {0} {1} {2}", hue, saturation, brightness, reporter=True)
 
     def hsb(self, hue: float, saturation: float, brightness: float) -> List[float]:
         """RGB list of an HSB color."""
-        return self.report(f"hsb {to_netlogo(hue)} {to_netlogo(saturation)} {to_netlogo(brightness)}")
+        return self._call("hsb {0} {1} {2}", hue, saturation, brightness, reporter=True)
 
     def subtract_headings(self, heading1: float, heading2: float) -> float:
         """Smallest angle from ``heading2`` to ``heading1`` (-180 to 180)."""
-        return self.report(f"subtract-headings {to_netlogo(heading1)} {to_netlogo(heading2)}")
+        return self._call("subtract-headings {0} {1}", heading1, heading2, reporter=True)
 
     # ─── timer, clock, sound ──────────────────────────────────────────────────
     def reset_timer(self) -> None:
@@ -2323,7 +2490,7 @@ class NetLogo(WidgetsMixin):
 
     def file_open(self, path: PathLike) -> None:
         """Open a file for the ``file_*`` methods, reading or writing (NetLogo ``file-open``)."""
-        self.command(f"file-open {to_netlogo(self._file_path(path))}")
+        self._call("file-open {0}", self._file_path(path))
 
     def file_close(self) -> None:
         """Close the current file (NetLogo ``file-close``)."""
@@ -2339,27 +2506,27 @@ class NetLogo(WidgetsMixin):
 
     def file_delete(self, path: PathLike) -> None:
         """Delete a file (NetLogo ``file-delete``)."""
-        self.command(f"file-delete {to_netlogo(self._file_path(path))}")
+        self._call("file-delete {0}", self._file_path(path))
 
     def file_exists(self, path: PathLike) -> bool:
         """True when the file exists (NetLogo ``file-exists?``)."""
-        return bool(self.report(f"file-exists? {to_netlogo(self._file_path(path))}"))
+        return bool(self._call("file-exists? {0}", self._file_path(path), reporter=True))
 
     def file_print(self, value: Any) -> None:
         """Write a value and a new line to the open file (NetLogo ``file-print``)."""
-        self.command(f"file-print {to_netlogo(value)}")
+        self._call("file-print {0}", value)
 
     def file_show(self, value: Any) -> None:
         """Write a value to the open file, preceded by ``observer:`` (NetLogo ``file-show``)."""
-        self.command(f"file-show {to_netlogo(value)}")
+        self._call("file-show {0}", value)
 
     def file_type(self, value: Any) -> None:
         """Write a value to the open file without a new line (NetLogo ``file-type``)."""
-        self.command(f"file-type {to_netlogo(value)}")
+        self._call("file-type {0}", value)
 
     def file_write(self, value: Any) -> None:
         """Write a value to the open file as NetLogo code, readable by :meth:`file_read` (``file-write``)."""
-        self.command(f"file-write {to_netlogo(value)}")
+        self._call("file-write {0}", value)
 
     def file_read(self) -> Any:
         """Next NetLogo value of the open file."""
@@ -2386,7 +2553,7 @@ class NetLogo(WidgetsMixin):
         :meth:`file_exists`.
         """
         path = _path(path)
-        self.command(f"set-current-directory {to_netlogo(path)}")
+        self._call("set-current-directory {0}", path)
         self._directory = path
 
     # ─── mouse and dialogs (NetLogo window) ───────────────────────────────────
@@ -2412,19 +2579,19 @@ class NetLogo(WidgetsMixin):
 
     def user_message(self, message: Any) -> None:
         """Show a message box and wait for OK."""
-        self.command(f"user-message {to_netlogo(message)}")
+        self._call("user-message {0}", message)
 
     def user_input(self, message: Any) -> str:
         """Ask the user for a text in a dialog and return it (NetLogo ``user-input``)."""
-        return self.report(f"user-input {to_netlogo(message)}")
+        return self._call("user-input {0}", message, reporter=True)
 
     def user_yes_or_no(self, message: Any) -> bool:
         """Ask the user a yes/no question; True for yes (NetLogo ``user-yes-or-no?``)."""
-        return bool(self.report(f"user-yes-or-no? {to_netlogo(message)}"))
+        return bool(self._call("user-yes-or-no? {0}", message, reporter=True))
 
     def user_one_of(self, message: Any, choices: Sequence[Any]) -> Any:
         """Ask the user to pick one of ``choices`` and return it (NetLogo ``user-one-of``)."""
-        return self.report(f"user-one-of {to_netlogo(message)} {to_netlogo(list(choices))}")
+        return self._call("user-one-of {0} {1}", message, list(choices), reporter=True)
 
     def user_file(self) -> Optional[str]:
         """Ask for an existing file; None if the user cancels."""

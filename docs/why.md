@@ -15,7 +15,7 @@ describes it (checked in November 2026).
 | NetLogo versions | 6.x and 7.x, both tested at each change | 6.1 and newer; its documentation names 6.3, and its author and users report that it works with NetLogo 7 ([issue 90](https://github.com/quaquel/pyNetLogo/issues/90)) |
 | Java | NetLogo's own runtime from NetLogo 6.3; Java 11+ for older NetLogo | the JVM found by JPype (`jvm_path` to choose one) |
 | How NetLogo runs | JVM inside the Python process (JPype), NetLogo's own classes | JVM inside the Python process (JPype), through a Java bridge (`netlogolink.jar`) |
-| NetLogo window | yes (Windows, Linux; not macOS) | yes, `gui=True` (not macOS) |
+| NetLogo window | yes (Windows, Linux; macOS through `run_with_window`, not tested) | yes, `gui=True` (not macOS) |
 | Several models at once | any number of headless sessions, in threads; `run_experiment(workers=...)` | no built-in API; its examples run in parallel with ipyparallel or multiprocessing |
 | Agent classes | `Turtle`, `Patch`, `Link` objects | none (NetLogo code) |
 | Background runs | `start`, `pause`, `resume`, `stop` | no |
@@ -55,8 +55,45 @@ the compiled code, so a command or reporter is compiled by NetLogo once and
 then only runs. A Python loop can therefore drive the simulation step by
 step (decide, move agents, read values) without slowing it down.
 
-These numbers are for netlogopy only: pynetlogo publishes no time per call.
 Run `python tools/benchmark.py` to measure on your own machine.
+
+## Speed compared with pynetlogo
+
+pynetlogo publishes no time per call, so we measured both with
+[`tools/compare_pynetlogo.py`](https://github.com/bouaziznourddine/netlogopy/blob/main/tools/compare_pynetlogo.py):
+the same NetLogo work, written for each library as its documentation shows,
+on Wolf Sheep Predation, headless, each library in its own process (medians
+after a warm-up; pynetlogo 0.5.2, Windows 11, Python 3.13, November 2026).
+
+| Same work, NetLogo 7.0.0 | netlogopy | pynetlogo |
+|---|---|---|
+| Start NetLogo and open the model | 9.0 s | 8.6 s |
+| Read one number: `count sheep` | 0.15 ms | 13 ms |
+| Run one step: `go` | 3.5 ms | 11 ms |
+| Set a slider to a new value | 0.75 ms | 9.4 ms |
+| Read a variable of 5 000 turtles | 3.6 ms | 17 ms |
+| Read a patch variable of the whole world (51 x 51) | 4.1 ms | 36 ms |
+| Write a patch variable of the whole world (51 x 51) | 97 ms | 107 ms |
+| Set up, run 200 steps and record 2 numbers at each | 184 ms | 277 ms |
+
+| Same work, NetLogo 6.2.2 | netlogopy | pynetlogo |
+|---|---|---|
+| Start NetLogo and open the model | 10.4 s | 9.8 s |
+| Read one number: `count sheep` | 0.10 ms | 11 ms |
+| Run one step: `go` | 4.5 ms | 10 ms |
+| Set a slider to a new value | 0.73 ms | 7.7 ms |
+| Read a variable of 5 000 turtles | 4.5 ms | 12 ms |
+| Read a patch variable of the whole world (51 x 51) | 3.8 ms | 31 ms |
+| Write a patch variable of the whole world (51 x 51) | 106 ms | 284 ms |
+| Set up, run 200 steps and record 2 numbers at each | 224 ms | 247 ms |
+
+What the table says: starting takes the same time, and so does writing a
+whole grid on NetLogo 7. A single call (read a number, make a step, set a
+slider) is where the two differ most, because netlogopy keeps the compiled
+code of a call; pynetlogo's times are those of a call compiled each time. The machine was
+busy during this run, which lengthens every time on both sides: the ratios
+matter more than the milliseconds. Run the script to measure on your own
+machine.
 
 ## The NetLogo window
 
@@ -66,8 +103,10 @@ to the interface ([Interface widgets](guide/widgets.md)) and press its buttons.
 A runtime error in code run from Python comes back to Python as
 `NetLogoRuntimeError` instead of opening NetLogo's error dialog.
 
-On macOS, neither netlogopy nor pynetlogo opens the window (Java's AWT needs
-the main thread there); headless sessions work.
+On macOS, Java's windows need the main thread of Python. netlogopy gives it to
+them with `run_with_window` ([Installation](installation.md#the-window-on-macos));
+this is not tested, we have no Mac. pynetlogo's documentation says its window
+does not work on macOS. Headless sessions work with both.
 
 ## License
 

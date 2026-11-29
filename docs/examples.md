@@ -157,6 +157,8 @@ runs, the slider values that give 150 sheep after 30 ticks.
 
 ### A model as a Gymnasium environment { #gym }
 
+![The Fire model driven as a Gymnasium environment](assets/gifs/gym-environment.gif){ .demo width="380" }
+
 [`advanced/47-gym-environment.py`](https://github.com/bouaziznourddine/netlogopy/blob/main/Examples/advanced/47-gym-environment.py)
 - the Fire model as an environment for reinforcement learning: the agent
 sees the burned trees and the fires, and waits or puts two fires out. Two
@@ -171,6 +173,8 @@ takes the same environment as it is.
     ```
 
 ### A language model that manages the model { #language-model }
+
+![Wolf Sheep Predation managed by a warden](assets/gifs/language-model.gif){ .demo width="380" }
 
 [`advanced/48-language-model-agent.py`](https://github.com/bouaziznourddine/netlogopy/blob/main/Examples/advanced/48-language-model-agent.py)
 - a park warden looks at Wolf Sheep Predation every 25 ticks and culls or

@@ -50,5 +50,6 @@ Python already has; they remain available in any NetLogo code passed to `command
 | `colors` | `RED`, `GREEN`, ..., `BASE_COLORS`, `rgb`, `rgba`, `shade` |
 | `NetLogoError`, `NetLogoCompileError`, `NetLogoRuntimeError`, `NetLogoNotFoundError` | exceptions |
 | `find_netlogo_home`, `netlogo_version`, `jvm_info` | installation details |
+| `run_with_window` | run a script so that the window can open on macOS |
 | `BUNDLED_MODEL`, `BUNDLED_MODEL_NLOGOX`, `bundled_model` | the bundled model |
 

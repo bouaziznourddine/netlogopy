@@ -12,7 +12,7 @@ nl.globals.to_dict()                          # every global and its value
 
 ```python
 nl.setup(); nl.go(); nl.go(100)               # go 100 times in one call
-nl.run_until("not any? wolves", max_steps=1000)
+nl.run_until("not any? wolves", max_steps=1000)    # also ends when the model calls `stop`
 nl.ticks, nl.tick(), nl.reset_ticks()
 nl.random_seed(42)                            # reproducible runs
 ```

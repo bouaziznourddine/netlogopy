@@ -144,6 +144,9 @@ Set `NETLOGOPY_HEADLESS=1` to run any example without the window.
 | <img src="docs/assets/gifs/wolf-sheep-with-python-agents.gif" width="240" alt="Python agents in Wolf Sheep Predation"> | **[Python agents in Wolf Sheep Predation](Examples/complexe/Wolf%20Sheep/Wolf.py)**<br>The same, in Wolf Sheep Predation.<br>[Details](https://bouaziznourddine.github.io/netlogopy/examples/#existing-models) |
 | <img src="docs/assets/gifs/external-model.gif" width="240" alt="Controlling an existing model"> | **[Controlling an existing model](Examples/complexe/27-external-model.py)**<br>Open a model without its setup, set its widgets, add Python agents.<br>[Details](https://bouaziznourddine.github.io/netlogopy/examples/#existing-models) |
 | <img src="docs/assets/gifs/add-widgets.gif" width="240" alt="Interface widgets added from Python"> | **[Interface widgets added from Python](Examples/advanced/36-add-widgets.py)**<br>Sliders, switches, buttons, monitors and a plot added to the NetLogo window, then used by Python.<br>[Details](https://bouaziznourddine.github.io/netlogopy/examples/#widgets) |
+| <img src="docs/assets/gifs/gym-environment.gif" width="240" alt="A model as a Gymnasium environment"> | **[A model as a Gymnasium environment](Examples/advanced/47-gym-environment.py)**<br>Fire as an environment for reinforcement learning: fighting leaves 360 burned trees instead of 1359.<br>[Details](https://bouaziznourddine.github.io/netlogopy/examples/#gym) |
+| <img src="docs/assets/gifs/language-model.gif" width="240" alt="A language model that manages the model"> | **[A language model that manages the model](Examples/advanced/48-language-model-agent.py)**<br>A warden, a fixed rule or Claude, culls or releases animals so that wolves and sheep both survive.<br>[Details](https://bouaziznourddine.github.io/netlogopy/examples/#language-model) |
+|  | **[Designs, sensitivity and calibration](Examples/advanced/46-sensitivity.py)**<br>A Latin hypercube, the Sobol indices of three sliders and a calibration of Wolf Sheep, in parallel.<br>[Details](https://bouaziznourddine.github.io/netlogopy/examples/#sensitivity) |
 
 ### The `NetLogo` class
 
@@ -214,8 +217,8 @@ and the [API reference](https://bouaziznourddine.github.io/netlogopy/api/).
   installed automatically.
 - NetLogo 6.x and 7.x, tested with 6.2.2, 6.3.0 and 7.0.0 on Windows and with
   6.4.0 and 7.0.0 on Linux.
-- On macOS, headless sessions work; the NetLogo window does not (Java's AWT
-  needs the main thread there).
+- On macOS, headless sessions work; the NetLogo window needs
+  `netlogopy.run_with_window(main)`, which is not tested (we have no Mac).
 - Scripts written for netlogopy 0.x (`run_netlogo`, `pyturtle`, `street`...)
   keep working: see
   [The 0.x API](https://bouaziznourddine.github.io/netlogopy/guide/legacy/)

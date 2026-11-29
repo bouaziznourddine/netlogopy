@@ -39,7 +39,7 @@ _MIN_JAVA = 9
 _lock = threading.RLock()
 _jvm: Dict[str, Any] = {}
 _open_handles: List["WorkspaceHandle"] = []
-_gui: Dict[str, Any] = {"app": None, "closed": False}
+_gui: Dict[str, Any] = {"app": None, "closed": False, "mac_loop": False}
 
 
 # ─── NetLogo installation ──────────────────────────────────────────────────────
@@ -813,6 +813,47 @@ def _take_over_closing(app: Any) -> None:
         menu.getPopupMenu().addContainerListener(on_added)
 
 
+def run_with_window(main: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    """Call ``main(*args, **kwargs)`` so that the NetLogo window can open on macOS.
+
+    On macOS the windows of Java belong to the main thread of the process.
+    This function keeps that thread for them and runs ``main`` in another one;
+    it needs the PyObjC package (``pip install pyobjc-framework-Cocoa``).  On
+    Windows and Linux it only calls ``main``.  Returns what ``main`` returns.
+
+    >>> def main():
+    ...     with NetLogo(gui=True) as nl:
+    ...         nl.setup()
+    >>> netlogopy.run_with_window(main)
+    """
+    no_window = os.environ.get("NETLOGOPY_HEADLESS", "").strip().lower() in ("1", "true", "yes", "on")
+    if platform.system() != "Darwin" or no_window:
+        return main(*args, **kwargs)
+    import jpype
+    ensure_jvm(headless=False)
+    result: List[Any] = []
+    errors: List[BaseException] = []
+
+    def run() -> None:
+        _gui["mac_loop"] = True
+        try:
+            result.append(main(*args, **kwargs))
+        except BaseException as exc:       # re-raised in the main thread
+            errors.append(exc)
+        finally:
+            _gui["mac_loop"] = False
+            jpype.shutdownGuiEnvironment()
+
+    try:
+        jpype.setupGuiEnvironment(run)     # returns when the event loop of macOS ends
+    except ImportError as exc:
+        raise NetLogoError("The NetLogo window on macOS needs the PyObjC package: "
+                           "pip install pyobjc-framework-Cocoa") from exc
+    if errors:
+        raise errors[0]
+    return result[0] if result else None
+
+
 def _consent_pending() -> bool:
     """True when NetLogo 7 will ask its data-consent question at its next window.
 
@@ -840,9 +881,10 @@ def launch_gui() -> Any:
             raise NetLogoError(
                 "A NetLogo window is already open in this Python process (NetLogo allows one "
                 "per process). Close it first, or use headless sessions (gui=False).")
-        if platform.system() == "Darwin":
-            raise NetLogoError("The NetLogo window (gui=True) is not supported on macOS: "
-                               "AWT must own the main thread there. Use gui=False.")
+        if platform.system() == "Darwin" and not _gui["mac_loop"]:
+            raise NetLogoError("On macOS the windows of Java need the main thread of Python: put the "
+                               "script in a function and call netlogopy.run_with_window(function). "
+                               "Or use gui=False.")
         if _jvm.get("headless"):
             raise NetLogoError("The JVM was started in headless mode (no display), so the "
                                "NetLogo window cannot be shown. Use gui=False.")
