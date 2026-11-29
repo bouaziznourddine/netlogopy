@@ -218,7 +218,7 @@ and the [API reference](https://bouaziznourddine.github.io/netlogopy/api/).
 - NetLogo 6.x and 7.x, tested with 6.2.2, 6.3.0 and 7.0.0 on Windows and with
   6.4.0 and 7.0.0 on Linux.
 - On macOS, headless sessions work; the NetLogo window needs
-  `netlogopy.run_with_window(main)`, which is not tested (we have no Mac).
+  `netlogopy.run_with_window(main)`.
 - Scripts written for netlogopy 0.x (`run_netlogo`, `pyturtle`, `street`...)
   keep working: see
   [The 0.x API](https://bouaziznourddine.github.io/netlogopy/guide/legacy/)

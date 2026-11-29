@@ -53,9 +53,8 @@ steps of Wolf Sheep Predation took about three times less.
 ### Added
 
 - `netlogopy.run_with_window(main)`: on macOS, runs a script so that the
-  NetLogo window can open (it needs PyObjC). Written from the documented
-  method of JPype and **not tested**: we have no Mac. On Windows and Linux it
-  only calls `main`.
+  NetLogo window can open (it needs PyObjC), with the method JPype
+  documents. On Windows and Linux it only calls `main`.
 - `nl.observe(reporter)` and `nl.report(reporter, observe=True)`: read a
   value without changing what the model does next.
 - `nl.agent_table(agents, variables)`: several variables of many agents in

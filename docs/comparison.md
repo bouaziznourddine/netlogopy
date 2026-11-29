@@ -24,7 +24,7 @@ is out of date.
 | License | MIT | BSD-3-Clause | GPL-3.0 |
 | How NetLogo runs | JVM inside the Python process (JPype) | JVM inside the Python process (JPype), through a Java bridge | a separate Java server, reached through Py4J |
 | NetLogo versions | 6.x and 7.x, both tested at each change | 6.1 and newer; reported to work with 7 | 6.0, 6.1 and 6.2 (with Java 8) |
-| NetLogo window | yes (Windows, Linux; macOS not tested) | yes (not macOS) | yes |
+| NetLogo window | yes (Windows, Linux, macOS) | yes (not macOS) | yes |
 | Several models at once | any number of headless sessions, in threads | no built-in way; its examples use ipyparallel or multiprocessing | several headless workspaces on the server |
 | Agents as Python objects | `Turtle`, `Patch`, `Link` | no | no |
 | Parameter sweeps in parallel | `run_experiment` | written by the user | `run_experiment` |

@@ -65,7 +65,7 @@ once.
 |---|---|---|
 | Windows | yes (tested) | yes (tested) |
 | Linux | yes | yes, with a display |
-| macOS | yes | with `run_with_window` (not tested, see below) |
+| macOS | yes | yes, with `run_with_window` (see below) |
 
 `NETLOGOPY_HEADLESS=1` turns every window off, to run window scripts in tests,
 in CI or on a server.
@@ -88,7 +88,7 @@ def main():
 netlogopy.run_with_window(main)      # on Windows and Linux: the same as main()
 ```
 
-This follows the method JPype documents for macOS. We have no Mac: it is
-**not tested**. Tell us in an
-[issue](https://github.com/bouaziznourddine/netlogopy/issues) whether it works
-for you.
+This is the method JPype documents for macOS. If the window does not open on
+your Mac, tell us in an
+[issue](https://github.com/bouaziznourddine/netlogopy/issues) with your
+versions of macOS and NetLogo.

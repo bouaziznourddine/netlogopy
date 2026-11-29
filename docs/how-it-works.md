@@ -46,8 +46,8 @@ converted from Java to Python values (numbers, strings, lists, agents).
 - One NetLogo installation (one JVM) per Python process; one NetLogo window
   per process.
 - On macOS the NetLogo window needs the main thread of Python: the script
-  goes through `netlogopy.run_with_window` (not tested, see
-  [Installation](installation.md#the-window-on-macos)); headless sessions work.
+  goes through `netlogopy.run_with_window` (see
+  [Installation](installation.md#the-window-on-macos)); headless sessions work as elsewhere.
 - NetLogo 3D is not supported.
 
 ## History

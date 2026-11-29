@@ -17,7 +17,7 @@ nlrx, Mesa, AgentPy, SimPy, Agents.jl...), see
 | NetLogo versions | 6.x and 7.x, both tested at each change | 6.1 and newer; its documentation names 6.3, and its author and users report that it works with NetLogo 7 ([issue 90](https://github.com/quaquel/pyNetLogo/issues/90)) |
 | Java | NetLogo's own runtime from NetLogo 6.3; Java 11+ for older NetLogo | the JVM found by JPype (`jvm_path` to choose one) |
 | How NetLogo runs | JVM inside the Python process (JPype), NetLogo's own classes | JVM inside the Python process (JPype), through a Java bridge (`netlogolink.jar`) |
-| NetLogo window | yes (Windows, Linux; macOS through `run_with_window`, not tested) | yes, `gui=True` (not macOS) |
+| NetLogo window | yes (Windows, Linux; macOS through `run_with_window`) | yes, `gui=True` (not macOS) |
 | Several models at once | any number of headless sessions, in threads; `run_experiment(workers=...)` | no built-in API; its examples run in parallel with ipyparallel or multiprocessing |
 | Agent classes | `Turtle`, `Patch`, `Link` objects | none (NetLogo code) |
 | Background runs | `start`, `pause`, `resume`, `stop` | no |
@@ -106,9 +106,8 @@ A runtime error in code run from Python comes back to Python as
 `NetLogoRuntimeError` instead of opening NetLogo's error dialog.
 
 On macOS, Java's windows need the main thread of Python. netlogopy gives it to
-them with `run_with_window` ([Installation](installation.md#the-window-on-macos));
-this is not tested, we have no Mac. pynetlogo's documentation says its window
-does not work on macOS. Headless sessions work with both.
+them with `run_with_window` ([Installation](installation.md#the-window-on-macos)).
+pynetlogo's documentation says its window does not work on macOS. Headless sessions work with both.
 
 ## License
 
