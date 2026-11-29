@@ -75,7 +75,7 @@ def with_pynetlogo():
     import pandas
     import pynetlogo
     sys.path.insert(0, ROOT)
-    from netlogopy import _java                      # only to give both the same NetLogo and Java
+    from netlogopy import _java  # only to give both the same NetLogo and Java
     home = _java.find_netlogo_home(os.environ.get("NETLOGO_HOME"))
     times = {}
     start = time.perf_counter()
