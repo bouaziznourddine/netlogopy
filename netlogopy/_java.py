@@ -502,6 +502,10 @@ def _shutdown() -> None:
     closer = _gui.get("closer")
     if closer is not None and closer is not threading.current_thread():
         closer.join(20)
+    # The same for a background run whose step was still being interrupted.
+    for thread in threading.enumerate():
+        if thread.name == "netlogopy-run" and thread is not threading.current_thread():
+            thread.join(10)
     if _gui["app"] is None:
         return
     deadline = time.monotonic() + 3        # AWT needs a moment to stop its threads
